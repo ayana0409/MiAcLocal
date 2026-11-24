@@ -186,6 +186,13 @@ input, select {
   color: var(--text);
   width: 100%;
 }
+select:disabled, button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.row-disabled {
+  opacity: 0.55;
+}
 .input-inline { display: flex; gap: 8px; align-items: stretch; }
 .input-inline input, .input-inline select { flex: 1; }
 :is(input, select):is(:user-invalid, .user-invalid-fallback) {
@@ -410,6 +417,50 @@ const char PAGE_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </div>
     </section>
 
+    <section class="card" aria-label="Nhiệt độ thích ứng">
+      <div class="card-title">
+        <span>Nhiệt độ thích ứng</span>
+        <span id="adaptive-badge" class="badge b-muted">Đang tắt</span>
+      </div>
+      <p class="row-sub" style="margin-top:0">Tự chuyển sang quạt ở 1 giờ cuối để phòng ấm dần lên.</p>
+      <div class="row">
+        <div>
+          <div class="row-label">Chuyển quạt 1 giờ cuối</div>
+          <div id="adaptive-status" class="row-sub">Chưa bật</div>
+        </div>
+        <button id="btn-adaptive" type="button" class="toggle-on" aria-pressed="false">Đang tắt</button>
+      </div>
+      <div id="off-timer-row" class="row row-disabled">
+        <div>
+          <div class="row-label">Hẹn tắt sau</div>
+          <div id="timer-hint" class="row-sub">Bật máy lạnh để dùng hẹn giờ tắt</div>
+        </div>
+        <select id="off-timer-hours" aria-label="Hẹn tắt sau" disabled style="width:auto;min-width:110px">
+          <option value="0">Không</option>
+          <option value="1">1 giờ</option><option value="2">2 giờ</option><option value="3">3 giờ</option>
+          <option value="4">4 giờ</option><option value="5">5 giờ</option><option value="6">6 giờ</option>
+          <option value="7">7 giờ</option><option value="8">8 giờ</option><option value="9">9 giờ</option>
+          <option value="10">10 giờ</option><option value="11">11 giờ</option><option value="12">12 giờ</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <div class="row-label">Giờ dự kiến</div>
+          <div id="adaptive-hint" class="row-sub">Chuyển quạt lúc 05:00 và giữ quạt, không tắt máy</div>
+        </div>
+        <select id="adaptive-hour" aria-label="Giờ dự kiến" style="width:auto;min-width:110px">
+          <option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option>
+          <option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option>
+          <option value="6" selected>06:00</option><option value="7">07:00</option><option value="8">08:00</option>
+          <option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option>
+          <option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option>
+          <option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option>
+          <option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option>
+          <option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option>
+        </select>
+      </div>
+    </section>
+
     <section class="card" aria-label="AC Controls">
       <div class="card-title">
         <span>Air Conditioner</span>
@@ -594,6 +645,87 @@ const char PAGE_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       setPressed('btn-led', d.acLed, 'LED: ' + (d.acLed ? 'ON' : 'OFF'));
       setPressed('btn-beep', d.beepSetting, 'Beep: ' + (d.beepSetting ? 'ON' : 'OFF'));
 
+      if (d.adaptive) {
+        const ad = d.adaptive;
+        setPressed('btn-adaptive', ad.enabled, ad.enabled ? 'Đang bật' : 'Đang tắt');
+
+        const selHr = document.getElementById('adaptive-hour');
+        if (document.activeElement !== selHr) selHr.value = String(ad.hour);
+        const swHr = String((ad.hour + 23) % 24).padStart(2, '0') + ':00';
+        document.getElementById('adaptive-hint').textContent = 'Chuyển quạt lúc ' + swHr + ' và giữ quạt, không tắt máy';
+
+        const canSetTimer = !!(d.acOnline && d.acPower);
+        const selTimer = document.getElementById('off-timer-hours');
+        const timerRow = document.getElementById('off-timer-row');
+        const timerHint = document.getElementById('timer-hint');
+        selTimer.disabled = !canSetTimer;
+        timerRow.classList.toggle('row-disabled', !canSetTimer);
+        if (document.activeElement !== selTimer) {
+          selTimer.value = String(ad.timerActive ? ad.timerHours : 0);
+        }
+        if (!canSetTimer) {
+          timerHint.textContent = 'Bật máy lạnh để dùng hẹn giờ tắt';
+        } else if (ad.timerActive) {
+          timerHint.textContent = (ad.offAt && ad.offAt !== '--:--')
+            ? ('Dự kiến tắt lúc ' + ad.offAt)
+            : 'Đang đếm ngược để tự tắt máy';
+        } else {
+          timerHint.textContent = 'Ưu tiên hơn giờ dự kiến, hết giờ sẽ tự tắt máy';
+        }
+
+        const adBadge = document.getElementById('adaptive-badge');
+        const adStatus = document.getElementById('adaptive-status');
+        const fmtDur = (sec) => {
+          const h = Math.floor(sec / 3600);
+          const m = Math.floor((sec % 3600) / 60);
+          if (h > 0 && m > 0) return h + ' giờ ' + m + ' phút';
+          if (h > 0) return h + ' giờ';
+          return Math.max(1, m) + ' phút';
+        };
+
+        if (ad.phase === 'waiting_safe_off') {
+          adBadge.textContent = 'Chờ ổn định';
+          adBadge.className = 'badge b-warn';
+          adStatus.textContent = 'Đợi máy nén ổn định thêm ' + ad.safeWaitSec + ' giây rồi tắt máy';
+        } else if (ad.phase === 'waiting_safe_fan') {
+          adBadge.textContent = 'Chờ ổn định';
+          adBadge.className = 'badge b-warn';
+          adStatus.textContent = 'Đợi máy nén ổn định thêm ' + ad.safeWaitSec + ' giây rồi chuyển quạt';
+        } else if (ad.phase === 'timer_only') {
+          adBadge.textContent = 'Đang hẹn giờ';
+          adBadge.className = 'badge b-cool';
+          adStatus.textContent = 'Tự tắt máy sau ' + fmtDur(ad.remOffSec);
+        } else if (!ad.enabled) {
+          adBadge.textContent = 'Đang tắt';
+          adBadge.className = 'badge b-muted';
+          adStatus.textContent = 'Chưa bật';
+        } else if (ad.phase === 'auto_off_1h') {
+          adBadge.textContent = 'Tạm tắt';
+          adBadge.className = 'badge b-warn';
+          adStatus.textContent = (ad.source === 'app_timer')
+            ? ('Hẹn tắt ' + fmtDur(ad.remOffSec) + ', không tự chuyển quạt')
+            : 'Tạm tắt vì còn dưới 1 giờ nữa tới giờ dự kiến';
+        } else if (ad.phase === 'done_fan') {
+          adBadge.textContent = 'Đang quạt';
+          adBadge.className = 'badge b-fan';
+          adStatus.textContent = (ad.source === 'app_timer')
+            ? ('Đang chạy quạt, tự tắt sau ' + fmtDur(ad.remOffSec))
+            : 'Đã chuyển sang chế độ chỉ quạt';
+        } else if (ad.phase === 'waiting_switch') {
+          adBadge.textContent = ad.source === 'app_timer' ? 'Đang hẹn giờ' : 'Đang chờ';
+          adBadge.className = 'badge b-cool';
+          if (ad.source === 'app_timer') {
+            adStatus.textContent = 'Tự tắt sau ' + fmtDur(ad.remOffSec) + ', chuyển quạt sau ' + fmtDur(ad.remSwitchSec);
+          } else {
+            adStatus.textContent = 'Chuyển quạt lúc ' + ad.switchAt + ' (còn ' + fmtDur(ad.remSwitchSec) + ')';
+          }
+        } else {
+          adBadge.textContent = 'Sẵn sàng';
+          adBadge.className = 'badge b-cool';
+          adStatus.textContent = d.acPower ? 'Đang theo dõi thời gian' : 'Sẽ tự chạy khi bật máy';
+        }
+      }
+
       document.getElementById('sys-meta').textContent = d.wifiIp + ' | Up ' + d.uptime;
 
       const list = document.getElementById('log-list');
@@ -619,6 +751,18 @@ const char PAGE_INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 
     document.getElementById('btn-auto').addEventListener('click', () => {
       if (cur) postForm('/api/auto', { enabled: cur.autoEnabled ? '0' : '1' });
+    });
+    document.getElementById('btn-adaptive').addEventListener('click', () => {
+      const en = (cur && cur.adaptive && cur.adaptive.enabled) ? '0' : '1';
+      const hr = document.getElementById('adaptive-hour').value || '6';
+      postForm('/api/adaptive', { enabled: en, hour: hr, min: '0' });
+    });
+    document.getElementById('adaptive-hour').addEventListener('change', (e) => {
+      const en = (cur && cur.adaptive && cur.adaptive.enabled) ? '1' : '0';
+      postForm('/api/adaptive', { enabled: en, hour: e.target.value || '6', min: '0' });
+    });
+    document.getElementById('off-timer-hours').addEventListener('change', (e) => {
+      postForm('/api/adaptive', { timerHours: e.target.value || '0' });
     });
     document.getElementById('btn-power').addEventListener('click', () => {
       if (cur) postForm('/api/control', { power: cur.acPower ? '0' : '1' });

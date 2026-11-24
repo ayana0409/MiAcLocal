@@ -38,6 +38,7 @@ public:
   void flushNow(); // Blocking flush before reboot
 
   TelemetryStatus getStatus();
+  time_t currentEpoch();
   static bool testConnection(const String& url, const String& token, String& errOut);
 
 private:
@@ -46,7 +47,6 @@ private:
 
   void initNtp();
   bool checkNtpSync();
-  time_t currentEpoch();
 
   void recordSecond(const AcState& acState,
                     bool roomTempValid,

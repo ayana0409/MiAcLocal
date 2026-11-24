@@ -72,6 +72,11 @@ void SettingsStore::loadApp(AppSettings& out) {
   out.autoEnabled = p.getBool("autoEn", true);
   out.fanByEsp = p.getBool("fanByEsp", false);
   out.beepEnabled = p.getBool("beepEn", false);
+  out.adaptiveEnabled = p.getBool("adapEn", false);
+  int ah = p.getInt("adapHr", DEFAULT_ADAPTIVE_HOUR);
+  int am = p.getInt("adapMn", DEFAULT_ADAPTIVE_MIN);
+  out.adaptiveTargetHour = (ah >= 0 && ah <= 23) ? ah : DEFAULT_ADAPTIVE_HOUR;
+  out.adaptiveTargetMin = (am >= 0 && am <= 59) ? am : DEFAULT_ADAPTIVE_MIN;
   out.modeCool = p.getInt("modeCool", DEFAULT_MODE_COOL);
   out.modeDry = p.getInt("modeDry", DEFAULT_MODE_DRY);
   out.modeFan = p.getInt("modeFan", DEFAULT_MODE_FAN);
@@ -95,6 +100,9 @@ void SettingsStore::saveApp(const AppSettings& cfg) {
   putBoolIfChanged(p, "autoEn", cfg.autoEnabled, true);
   putBoolIfChanged(p, "fanByEsp", cfg.fanByEsp, false);
   putBoolIfChanged(p, "beepEn", cfg.beepEnabled, false);
+  putBoolIfChanged(p, "adapEn", cfg.adaptiveEnabled, false);
+  putIntIfChanged(p, "adapHr", (cfg.adaptiveTargetHour >= 0 && cfg.adaptiveTargetHour <= 23) ? cfg.adaptiveTargetHour : DEFAULT_ADAPTIVE_HOUR, DEFAULT_ADAPTIVE_HOUR);
+  putIntIfChanged(p, "adapMn", (cfg.adaptiveTargetMin >= 0 && cfg.adaptiveTargetMin <= 59) ? cfg.adaptiveTargetMin : DEFAULT_ADAPTIVE_MIN, DEFAULT_ADAPTIVE_MIN);
   putIntIfChanged(p, "modeCool", cfg.modeCool, DEFAULT_MODE_COOL);
   putIntIfChanged(p, "modeDry", cfg.modeDry, DEFAULT_MODE_DRY);
   putIntIfChanged(p, "modeFan", cfg.modeFan, DEFAULT_MODE_FAN);

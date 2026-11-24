@@ -9,6 +9,9 @@ struct AppSettings {
   bool autoEnabled = true;
   bool fanByEsp = false;
   bool beepEnabled = false;
+  bool adaptiveEnabled = false;
+  int adaptiveTargetHour = DEFAULT_ADAPTIVE_HOUR;
+  int adaptiveTargetMin = DEFAULT_ADAPTIVE_MIN;
   int modeCool = DEFAULT_MODE_COOL;
   int modeDry = DEFAULT_MODE_DRY;
   int modeFan = DEFAULT_MODE_FAN;

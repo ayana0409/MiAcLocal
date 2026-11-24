@@ -15,6 +15,7 @@ void WebUi::begin(AppSettings& appCfg,
                   TempSensor& sensor,
                   AcDevice& ac,
                   Thermostat& thermostat,
+                  AdaptiveTemp& adaptive,
                   TelemetryManager& telemetry,
                   EventLog& log) {
   _appCfg = &appCfg;
@@ -25,6 +26,7 @@ void WebUi::begin(AppSettings& appCfg,
   _sensor = &sensor;
   _ac = &ac;
   _thermostat = &thermostat;
+  _adaptive = &adaptive;
   _telemetry = &telemetry;
   _log = &log;
 
@@ -62,6 +64,7 @@ void WebUi::registerRoutes() {
   _server.on("/api/state", HTTP_GET, [this]() { handleState(); });
   _server.on("/api/control", HTTP_POST, [this]() { handleControl(); });
   _server.on("/api/auto", HTTP_POST, [this]() { handleAuto(); });
+  _server.on("/api/adaptive", HTTP_POST, [this]() { handleAdaptive(); });
   _server.on("/api/config", HTTP_POST, [this]() { handleConfig(); });
   _server.on("/api/settings", HTTP_GET, [this]() { handleGetSettings(); });
   _server.on("/api/settings", HTTP_POST, [this]() { handlePostSettings(); });
@@ -166,6 +169,22 @@ void WebUi::handleState() {
     j += ",\"teleLastSyncAgoSec\":"; j += String(ts.lastSyncAgoSec);
     j += ",\"teleNtpSynced\":"; j += (ts.ntpSynced ? "true" : "false");
     j += ",\"teleLastError\":\""; j += JsonLite::escapeString(ts.lastError); j += "\"";
+  }
+
+  if (_adaptive) {
+    j += ",\"adaptive\":{\"enabled\":"; j += (_appCfg->adaptiveEnabled ? "true" : "false");
+    j += ",\"hour\":"; j += String(_appCfg->adaptiveTargetHour);
+    j += ",\"min\":"; j += String(_appCfg->adaptiveTargetMin);
+    j += ",\"timerActive\":"; j += (_adaptive->hasOffTimer() ? "true" : "false");
+    j += ",\"timerHours\":"; j += String(_adaptive->offTimerInitialHours());
+    j += ",\"source\":\""; j += _adaptive->sourceName(); j += "\"";
+    j += ",\"phase\":\""; j += _adaptive->phaseName(); j += "\"";
+    j += ",\"switchAt\":\""; j += _adaptive->switchAtText(); j += "\"";
+    j += ",\"offAt\":\""; j += _adaptive->offAtText(); j += "\"";
+    j += ",\"remSwitchSec\":"; j += String(_adaptive->remainingToSwitchSec());
+    j += ",\"remOffSec\":"; j += String(_adaptive->remainingToOffSec());
+    j += ",\"safeWaitSec\":"; j += String(_adaptive->safeWaitSec());
+    j += "}";
   }
 
   j += ",\"logs\":"; j += _log->toJsonArray();
@@ -299,6 +318,60 @@ void WebUi::handleAuto() {
     return;
   }
   _thermostat->setAutoEnabled(en);
+  _server.send(200, "text/plain", "OK");
+}
+
+void WebUi::handleAdaptive() {
+  if (!_adaptive) {
+    _server.send(500, "text/plain", "Adaptive module unavailable");
+    return;
+  }
+
+  bool hasConfigArg = _server.hasArg("enabled") || _server.hasArg("hour") || _server.hasArg("min");
+  bool hasTimerArg = _server.hasArg("timerHours");
+  if (!hasConfigArg && !hasTimerArg) {
+    _server.send(400, "text/plain", "No adaptive parameter provided");
+    return;
+  }
+
+  if (hasConfigArg) {
+    bool en = _appCfg->adaptiveEnabled;
+    int h = _appCfg->adaptiveTargetHour;
+    int m = _appCfg->adaptiveTargetMin;
+
+    if (_server.hasArg("enabled")) {
+      if (!parseStrictBool(_server.arg("enabled"), en)) {
+        _server.send(400, "text/plain", "Invalid enabled value");
+        return;
+      }
+    }
+    if (_server.hasArg("hour")) {
+      if (!parseStrictInt(_server.arg("hour"), h) || h < 0 || h > 23) {
+        _server.send(400, "text/plain", "Hour must be 0..23");
+        return;
+      }
+    }
+    if (_server.hasArg("min")) {
+      if (!parseStrictInt(_server.arg("min"), m) || m < 0 || m > 59) {
+        _server.send(400, "text/plain", "Minute must be 0..59");
+        return;
+      }
+    }
+    _adaptive->setConfig(en, h, m);
+  }
+
+  if (hasTimerArg) {
+    int th = 0;
+    if (!parseStrictInt(_server.arg("timerHours"), th) || th < 0 || th > OFF_TIMER_MAX_HOURS) {
+      _server.send(400, "text/plain", "Timer must be 0..12 hours");
+      return;
+    }
+    if (!_adaptive->setOffTimerHours(th)) {
+      _server.send(400, "text/plain", "AC must be turned ON to set off-timer");
+      return;
+    }
+  }
+
   _server.send(200, "text/plain", "OK");
 }
 

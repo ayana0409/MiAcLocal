@@ -661,3 +661,46 @@ void Thermostat::notifyWebModeChanged(int rawMode) {
     handleUserModeChange(rawMode, now);
   }
 }
+
+bool Thermostat::isCompressorRunSafe() const {
+  const AcState& st = _ac->state();
+  if (!st.online || !st.power || st.rawMode != _cfg->modeCool) {
+    return true;
+  }
+  return getRunLockRemainingMs(millis()) == 0;
+}
+
+uint32_t Thermostat::runLockRemainingSec() const {
+  if (isCompressorRunSafe()) return 0;
+  uint32_t ms = getRunLockRemainingMs(millis());
+  return (ms + 999UL) / 1000UL;
+}
+
+bool Thermostat::switchToManualFanByAdaptive() {
+  if (!isCompressorRunSafe()) return false;
+  const AcState& st = _ac->state();
+  if (!st.online || !st.power) return false;
+
+  if (st.rawMode != _cfg->modeFan) {
+    if (!_ac->setMode(_cfg->modeFan)) {
+      return false;
+    }
+  }
+
+  const uint32_t now = millis();
+  _espVerifyActive = false;
+  _confirmedMode = _cfg->modeFan;
+  _candidateMode = _cfg->modeFan;
+  _candidateSinceMs = 0;
+  if (_lastRawRunning) {
+    _restStartMs = now;
+    _lastRawRunning = false;
+  }
+  setFanByEsp(false);
+  if (_cfg->autoEnabled) {
+    _state = ControlState::PAUSED_USER;
+    _reason = "Adaptive mode: switched to FAN";
+  }
+  _log->add("Adaptive mode switched AC to FAN");
+  return true;
+}

@@ -8,6 +8,7 @@
 #include "temp_sensor.h"
 #include "ac_device.h"
 #include "thermostat.h"
+#include "adaptive_temp.h"
 #include "event_log.h"
 #include "telemetry.h"
 
@@ -23,6 +24,7 @@ public:
              TempSensor& sensor,
              AcDevice& ac,
              Thermostat& thermostat,
+             AdaptiveTemp& adaptive,
              TelemetryManager& telemetry,
              EventLog& log);
   void update();
@@ -32,6 +34,7 @@ private:
   void handleState();
   void handleControl();
   void handleAuto();
+  void handleAdaptive();
   void handleConfig();
   void handleGetSettings();
   void handlePostSettings();
@@ -55,6 +58,7 @@ private:
   TempSensor* _sensor = nullptr;
   AcDevice* _ac = nullptr;
   Thermostat* _thermostat = nullptr;
+  AdaptiveTemp* _adaptive = nullptr;
   TelemetryManager* _telemetry = nullptr;
   EventLog* _log = nullptr;
 

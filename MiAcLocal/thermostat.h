@@ -43,6 +43,9 @@ public:
   float coolThreshold() const;
   uint32_t lockRemainingSec() const;
   String lockType() const;
+  bool isCompressorRunSafe() const;
+  uint32_t runLockRemainingSec() const;
+  bool switchToManualFanByAdaptive();
 
 private:
   void evaluateInitialOrReconnect(uint32_t now);

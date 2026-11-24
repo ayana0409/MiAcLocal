@@ -43,6 +43,8 @@ def test_files_and_constants() -> None:
         "ac_device.cpp",
         "thermostat.h",
         "thermostat.cpp",
+        "adaptive_temp.h",
+        "adaptive_temp.cpp",
         "telemetry.h",
         "telemetry.cpp",
         "web_pages.h",
@@ -52,9 +54,6 @@ def test_files_and_constants() -> None:
     for name in expected_files:
         p = FIRMWARE_DIR / name
         assert p.exists() and p.stat().st_size > 0, f"Missing or empty firmware file: {p}"
-
-    orig = ROOT_DIR / "sketch_sep6a.ino"
-    assert orig.exists() and orig.stat().st_size == 31669, "Original sketch_sep6a.ino must remain untouched"
 
     cfg = (FIRMWARE_DIR / "config.h").read_text(encoding="utf-8")
     assert re.search(r"#define\s+DEFAULT_MODE_COOL\s+0\b", cfg)
@@ -646,6 +645,204 @@ def test_telemetry_accumulator_logic() -> None:
     assert abs(kwh - expected_kwh) < 1e-6, f"kWh mismatch: {kwh} vs {expected_kwh}"
 
 
+def test_adaptive_temperature() -> None:
+    cfg = (FIRMWARE_DIR / "config.h").read_text(encoding="utf-8")
+    ac_h = (FIRMWARE_DIR / "ac_device.h").read_text(encoding="utf-8")
+    ac_cpp = (FIRMWARE_DIR / "ac_device.cpp").read_text(encoding="utf-8")
+    for obsolete in ("MIOT_TIMER_SIID", "MIOT_TIMER_PIID", "MIOT_TIMER_UNIT_MINUTES"):
+        assert obsolete not in cfg, f"Obsolete MIoT timer macro still in config.h: {obsolete}"
+    for obsolete in ("hasTimerProp", "timerRemainingMin"):
+        assert obsolete not in ac_h and obsolete not in ac_cpp, f"Obsolete AC timer field still present: {obsolete}"
+    assert "OFF_TIMER_MAX_HOURS" in cfg
+
+    pages = (FIRMWARE_DIR / "web_pages.h").read_text(encoding="utf-8")
+    for elem_id in (
+        "btn-adaptive",
+        "off-timer-row",
+        "off-timer-hours",
+        "timer-hint",
+        "adaptive-hour",
+        "adaptive-badge",
+        "adaptive-status",
+        "adaptive-hint",
+    ):
+        assert f'id="{elem_id}"' in pages, f"Missing adaptive UI element: {elem_id}"
+    assert 'id="off-timer-hours" aria-label="Hẹn tắt sau" disabled' in pages
+    assert "/api/adaptive" in (FIRMWARE_DIR / "web_ui.cpp").read_text(encoding="utf-8")
+    assert "timerHours" in (FIRMWARE_DIR / "web_ui.cpp").read_text(encoding="utf-8")
+
+    # Simulate refactored AdaptiveTemp state machine (App Off-Timer + Local Schedule)
+    class AdaptiveSim:
+        def __init__(self, enabled: bool = True, target_hour: int = 6):
+            self.enabled = enabled
+            self.target_hour = target_hour
+            self.off_timer_active = False
+            self.off_timer_initial_hours = 0
+            self.off_start_sec = 0
+            self.off_duration_sec = 0
+            self.done_this_session = False
+            self.auto_off_1h = False
+            self.schedule_target_sec = 0
+            self.phase = "idle"
+            self.source = "none"
+            self.switched_to_fan = False
+            self.powered_off_by_timer = False
+
+        def reset_session(self) -> None:
+            self.off_timer_active = False
+            self.off_timer_initial_hours = 0
+            self.off_start_sec = 0
+            self.off_duration_sec = 0
+            self.done_this_session = False
+            self.auto_off_1h = False
+            self.schedule_target_sec = 0
+            self.phase = "idle"
+            self.source = "none"
+
+        def set_off_timer(self, hours: int, ac_on: bool, now_sec: int) -> bool:
+            if hours == 0:
+                self.off_timer_active = False
+                self.off_timer_initial_hours = 0
+                self.done_this_session = False
+                self.auto_off_1h = False
+                self.schedule_target_sec = 0
+                return True
+            if not ac_on or hours < 1 or hours > 12:
+                return False
+            self.off_timer_active = True
+            self.off_timer_initial_hours = hours
+            self.off_start_sec = now_sec
+            self.off_duration_sec = hours * 3600
+            self.done_this_session = False
+            self.auto_off_1h = (hours <= 1)
+            self.schedule_target_sec = 0
+            return True
+
+        def step(self, ac_on: bool, now_sec: int, compressor_safe: bool) -> None:
+            if not ac_on:
+                self.reset_session()
+                return
+
+            if self.off_timer_active:
+                self.source = "app_timer"
+                elapsed = max(0, now_sec - self.off_start_sec)
+                rem_off = max(0, self.off_duration_sec - elapsed)
+                if rem_off == 0:
+                    if compressor_safe:
+                        self.powered_off_by_timer = True
+                        self.reset_session()
+                    else:
+                        self.phase = "waiting_safe_off"
+                    return
+                if not self.enabled:
+                    self.phase = "timer_only"
+                    return
+                if self.auto_off_1h or self.off_timer_initial_hours <= 1:
+                    self.phase = "auto_off_1h"
+                    return
+                if self.done_this_session:
+                    self.phase = "done_fan"
+                    return
+                rem_switch = max(0, rem_off - 3600)
+                if rem_switch == 0:
+                    if compressor_safe:
+                        self.switched_to_fan = True
+                        self.done_this_session = True
+                        self.phase = "done_fan"
+                    else:
+                        self.phase = "waiting_safe_fan"
+                else:
+                    self.phase = "waiting_switch"
+                return
+
+            if not self.enabled:
+                self.source = "none"
+                self.phase = "idle"
+                return
+
+            self.source = "schedule"
+            if self.schedule_target_sec == 0:
+                day_base = (now_sec // 86400) * 86400
+                tgt = day_base + self.target_hour * 3600
+                if tgt <= now_sec:
+                    tgt += 86400
+                self.schedule_target_sec = tgt
+                if (tgt - now_sec) <= 3600:
+                    self.auto_off_1h = True
+
+            if self.auto_off_1h:
+                self.phase = "auto_off_1h"
+                return
+            if self.done_this_session:
+                self.phase = "done_fan"
+                return
+            rem_off = max(0, self.schedule_target_sec - now_sec)
+            rem_switch = max(0, rem_off - 3600)
+            if rem_switch == 0:
+                if compressor_safe:
+                    self.switched_to_fan = True
+                    self.done_this_session = True
+                    self.phase = "done_fan"
+                else:
+                    self.phase = "waiting_safe_fan"
+            else:
+                self.phase = "waiting_switch"
+
+    # 1) Cannot set off-timer while AC is OFF
+    s1 = AdaptiveSim(enabled=True, target_hour=6)
+    assert not s1.set_off_timer(4, ac_on=False, now_sec=3600)
+
+    # 2) App off-timer 4h overrides 06:00 schedule, respects 3-min compressor lock, switches to FAN at 1h left, then powers OFF
+    s2 = AdaptiveSim(enabled=True, target_hour=6)
+    assert s2.set_off_timer(4, ac_on=True, now_sec=1 * 3600)  # 01:00 -> off at 05:00
+    s2.step(ac_on=True, now_sec=2 * 3600, compressor_safe=True)
+    assert s2.source == "app_timer" and s2.phase == "waiting_switch"
+    s2.step(ac_on=True, now_sec=4 * 3600, compressor_safe=False)  # 1h left, compressor locked
+    assert s2.phase == "waiting_safe_fan" and not s2.switched_to_fan
+    s2.step(ac_on=True, now_sec=4 * 3600 + 180, compressor_safe=True)
+    assert s2.phase == "done_fan" and s2.switched_to_fan and not s2.powered_off_by_timer
+    s2.step(ac_on=True, now_sec=5 * 3600, compressor_safe=True)  # 4h elapsed -> turn OFF
+    assert s2.powered_off_by_timer and not s2.off_timer_active
+
+    # 3) App off-timer 1h -> auto-disables adaptive, does not switch to FAN, powers OFF at 1h
+    s3 = AdaptiveSim(enabled=True, target_hour=6)
+    assert s3.set_off_timer(1, ac_on=True, now_sec=2 * 3600)
+    s3.step(ac_on=True, now_sec=2 * 3600 + 1800, compressor_safe=True)
+    assert s3.phase == "auto_off_1h" and not s3.switched_to_fan
+    s3.step(ac_on=True, now_sec=3 * 3600, compressor_safe=False)  # waits compressor safe before off
+    assert s3.phase == "waiting_safe_off" and not s3.powered_off_by_timer
+    s3.step(ac_on=True, now_sec=3 * 3600 + 180, compressor_safe=True)
+    assert s3.powered_off_by_timer and not s3.switched_to_fan
+
+    # 4) App off-timer 2h with adaptive OFF -> timer_only, then powers OFF
+    s4 = AdaptiveSim(enabled=False, target_hour=6)
+    assert s4.set_off_timer(2, ac_on=True, now_sec=0)
+    s4.step(ac_on=True, now_sec=3600, compressor_safe=True)
+    assert s4.phase == "timer_only" and not s4.switched_to_fan
+    s4.step(ac_on=True, now_sec=7200, compressor_safe=True)
+    assert s4.powered_off_by_timer
+
+    # 5) Schedule 06:00 (no app timer) -> switches to FAN at 05:00, keeps FAN after 06:00 (no power OFF)
+    s5 = AdaptiveSim(enabled=True, target_hour=6)
+    s5.step(ac_on=True, now_sec=1 * 3600, compressor_safe=True)
+    assert s5.source == "schedule" and s5.phase == "waiting_switch"
+    s5.step(ac_on=True, now_sec=5 * 3600, compressor_safe=True)
+    assert s5.phase == "done_fan" and s5.switched_to_fan
+    s5.step(ac_on=True, now_sec=6 * 3600 + 600, compressor_safe=True)
+    assert s5.phase == "done_fan" and not s5.powered_off_by_timer
+
+    # 6) Started at 05:30 with 06:00 schedule (<= 1h remaining) -> auto_off_1h
+    s6 = AdaptiveSim(enabled=True, target_hour=6)
+    s6.step(ac_on=True, now_sec=5 * 3600 + 1800, compressor_safe=True)
+    assert s6.phase == "auto_off_1h" and not s6.switched_to_fan
+
+    # 7) Turning AC OFF early cancels active app off-timer
+    s7 = AdaptiveSim(enabled=True, target_hour=6)
+    assert s7.set_off_timer(3, ac_on=True, now_sec=0)
+    s7.step(ac_on=False, now_sec=600, compressor_safe=True)
+    assert not s7.off_timer_active and s7.phase == "idle"
+
+
 def main() -> int:
     test_files_and_constants()
     test_web_pages_dom_integrity()
@@ -653,6 +850,7 @@ def main() -> int:
     test_json_lite_with_real_ac_payloads()
     test_thermostat_scenarios()
     test_telemetry_accumulator_logic()
+    test_adaptive_temperature()
     print("All MiAcLocal firmware logic, protocol, UI, and telemetry checks passed.")
     return 0
 

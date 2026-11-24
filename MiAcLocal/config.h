@@ -86,6 +86,14 @@
 #define GAP_MAX_C                   7.0f
 #define GAP_STEP_C                  0.5f
 
+// Adaptive temperature & app off-timer (switch to FAN for the final 1 hour)
+#define ADAPTIVE_LEAD_TIME_SEC      3600UL
+#define DEFAULT_ADAPTIVE_HOUR       6
+#define DEFAULT_ADAPTIVE_MIN        0
+#define OFF_TIMER_MIN_HOURS         1
+#define OFF_TIMER_MAX_HOURS         12
+#define ADAPTIVE_POWER_OFF_RETRY_MS 3000UL
+
 // Timing constants (milliseconds)
 #define MIN_COMPRESSOR_RUN_MS       180000UL  // 3 minutes minimum COOL run
 #define MIN_COMPRESSOR_REST_MS      180000UL  // 3 minutes minimum FAN rest

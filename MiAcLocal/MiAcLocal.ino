@@ -6,6 +6,7 @@
 #include "temp_sensor.h"
 #include "ac_device.h"
 #include "thermostat.h"
+#include "adaptive_temp.h"
 #include "telemetry.h"
 #include "web_ui.h"
 
@@ -24,6 +25,7 @@ WifiManager wifiMgr;
 TempSensor tempSensor;
 AcDevice acDevice;
 Thermostat thermostat;
+AdaptiveTemp adaptiveTemp;
 TelemetryManager telemetry;
 WebUi webUi;
 
@@ -41,8 +43,9 @@ void setup() {
   wifiMgr.begin(wifiCfg, settingsStore, eventLog);
   acDevice.begin(appCfg, eventLog);
   thermostat.begin(appCfg, settingsStore, acDevice, tempSensor, eventLog);
+  adaptiveTemp.begin(appCfg, settingsStore, acDevice, thermostat, eventLog);
   telemetry.begin(teleCfg, eventLog);
-  webUi.begin(appCfg, wifiCfg, teleCfg, settingsStore, wifiMgr, tempSensor, acDevice, thermostat, telemetry, eventLog);
+  webUi.begin(appCfg, wifiCfg, teleCfg, settingsStore, wifiMgr, tempSensor, acDevice, thermostat, adaptiveTemp, telemetry, eventLog);
 }
 
 void loop() {
@@ -50,6 +53,7 @@ void loop() {
   tempSensor.update();
   bool pollUpdated = acDevice.update(wifiMgr.isStaConnected(), eventLog);
   thermostat.update(pollUpdated);
+  adaptiveTemp.update(telemetry.currentEpoch());
   telemetry.update(wifiMgr.isStaConnected(),
                    acDevice.state(),
                    tempSensor.hasValidTemp(),
