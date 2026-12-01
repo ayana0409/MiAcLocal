@@ -32,8 +32,8 @@ Bên cạnh đặc thù không gian nhỏ, máy còn gặp lỗi cảm biến nh
 ```mermaid
 flowchart LR
     subgraph Room["Không gian phòng"]
-        Remote["Remote hồng ngoại (IR)"] -->|Điều khiển vật lý| AC["Máy lạnh Xiaomi WideTech Pro"]
-        Sensor["Cảm biến DS18B20"] -->|1-Wire (GPIO21)| ESP["Bộ điều khiển ESP32-S3"]
+        Remote["Remote hồng ngoại (IR)"] -->|"Điều khiển vật lý"| AC["Máy lạnh Xiaomi WideTech Pro"]
+        Sensor["Cảm biến DS18B20"] -->|"1-Wire (GPIO21)"| ESP["Bộ điều khiển ESP32-S3"]
     end
 
     subgraph LocalNetwork["Mạng nội bộ (LAN / WiFi)"]
@@ -142,7 +142,7 @@ stateDiagram-v2
     AUTO_FAN --> AUTO_COOL: Người dùng bấm remote về COOL (Giữ >= 3p)
     PAUSED_USER --> AUTO_COOL: Người dùng bấm chuyển lại COOL
     AUTO_COOL --> FAULT_COOL_WAIT: Cảm biến hỏng (khi đang COOL)
-    FAULT_COOL_WAIT --> FAULT_FAN: Đã chạy đủ 3p -> Ngắt về FAN
+    FAULT_COOL_WAIT --> FAULT_FAN: Đã chạy đủ 3p → Ngắt về FAN
     FAULT_FAN --> AUTO_FAN: Cảm biến phục hồi ổn định 30s
     FAULT_FAN --> FAULT_MANUAL: Người dùng cưỡng bức bật COOL
     FAULT_MANUAL --> PAUSED_USER: Người dùng đổi sang FAN/DRY
